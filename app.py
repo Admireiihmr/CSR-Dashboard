@@ -4,8 +4,8 @@ import plotly.express as px
 import psycopg2
 import bcrypt
 import uuid
-from sendgrid import SendGridAPIClient
-from sendgrid.helpers.mail import Mail, ReplyTo
+import smtplib
+from email.message import EmailMessage
 
 # ---------------------------------------------------
 # DATABASE & EMAIL CONFIGURATION
@@ -21,9 +21,25 @@ def init_connection():
         port=st.secrets["postgres"]["port"]
     )
 
+def _send_via_gmail(to_email, subject, body, reply_to=None):
+    gmail_user = st.secrets["email"]["gmail_user"]
+    gmail_app_password = st.secrets["email"]["gmail_app_password"]
+
+    msg = EmailMessage()
+    msg["From"] = gmail_user
+    msg["To"] = to_email
+    msg["Subject"] = subject
+    if reply_to:
+        msg["Reply-To"] = reply_to
+    msg.set_content(body)
+
+    with smtplib.SMTP("smtp.gmail.com", 587) as server:
+        server.starttls()
+        server.login(gmail_user, gmail_app_password)
+        server.send_message(msg)
+
+
 def send_approval_email(username, email, token):
-    api_key = st.secrets["email"]["sendgrid_api_key"]
-    sender = st.secrets["email"]["sender"]
     admin_email = st.secrets["email"]["admin_email"]
     app_url = st.secrets["email"]["app_url"]
 
@@ -39,23 +55,18 @@ def send_approval_email(username, email, token):
     {approval_link}
     """
 
-    message = Mail(
-        from_email=sender,
-        to_emails=admin_email,
-        subject='CSR Dashboard: New User Approval Required',
-        plain_text_content=body,
-    )
-    message.reply_to = ReplyTo(email)
-
     try:
-        SendGridAPIClient(api_key).send(message)
+        _send_via_gmail(
+            to_email=admin_email,
+            subject="CSR Dashboard: New User Approval Required",
+            body=body,
+            reply_to=email,
+        )
     except Exception as e:
         st.error(f"Error sending email: {e}")
 
 
 def send_user_approved_email(username, user_email):
-    api_key = st.secrets["email"]["sendgrid_api_key"]
-    sender = st.secrets["email"]["sender"]
     admin_email = st.secrets["email"]["admin_email"]
     app_url = st.secrets["email"]["app_url"]
 
@@ -69,16 +80,13 @@ def send_user_approved_email(username, user_email):
     CSR Dashboard Admin
     """
 
-    message = Mail(
-        from_email=sender,
-        to_emails=user_email,
-        subject='CSR Dashboard: Your account has been approved',
-        plain_text_content=body,
-    )
-    message.reply_to = ReplyTo(admin_email)
-
     try:
-        SendGridAPIClient(api_key).send(message)
+        _send_via_gmail(
+            to_email=user_email,
+            subject="CSR Dashboard: Your account has been approved",
+            body=body,
+            reply_to=admin_email,
+        )
     except Exception as e:
         st.error(f"Error sending confirmation email: {e}")
 

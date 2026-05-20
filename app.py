@@ -21,7 +21,7 @@ def init_connection():
         port=st.secrets["postgres"]["port"]
     )
 
-def _send_via_gmail(to_email, subject, body, reply_to=None):
+def _send_via_gmail(to_email, subject, body, reply_to=None, html_body=None):
     gmail_user = st.secrets["email"]["gmail_user"]
     gmail_app_password = st.secrets["email"]["gmail_app_password"]
 
@@ -32,6 +32,8 @@ def _send_via_gmail(to_email, subject, body, reply_to=None):
     if reply_to:
         msg["Reply-To"] = reply_to
     msg.set_content(body)
+    if html_body:
+        msg.add_alternative(html_body, subtype="html")
 
     with smtplib.SMTP("smtp.gmail.com", 587) as server:
         server.starttls()
@@ -43,23 +45,54 @@ def send_approval_email(username, email, token):
     admin_email = st.secrets["email"]["admin_email"]
     app_url = st.secrets["email"]["app_url"]
 
-    approval_link = f"{app_url}/?approve={token}"
+    approve_link = f"{app_url}/?approve={token}"
+    reject_link = f"{app_url}/?reject={token}"
 
-    body = f"""
-    A new user has requested access to the CSR Dashboard.
+    body = f"""A new user has requested access to the CSR Dashboard.
 
-    Username: {username}
-    Email: {email}
+Username: {username}
+Email: {email}
 
-    Click the link below to approve this user:
-    {approval_link}
-    """
+Approve: {approve_link}
+Reject:  {reject_link}
+"""
+
+    html_body = f"""\
+<html>
+  <body style="font-family: Arial, sans-serif; color: #222; line-height: 1.5;">
+    <p>A new user has requested access to the <strong>CSR Dashboard</strong>.</p>
+    <table cellpadding="6" style="border-collapse: collapse; margin: 16px 0;">
+      <tr><td style="color:#666;">Username</td><td><strong>{username}</strong></td></tr>
+      <tr><td style="color:#666;">Email</td><td><strong>{email}</strong></td></tr>
+    </table>
+    <p>
+      <a href="{approve_link}"
+         style="display:inline-block; padding:12px 28px; background:#16a34a; color:#ffffff;
+                text-decoration:none; border-radius:6px; font-weight:bold;">
+        ✅ Approve
+      </a>
+      &nbsp;&nbsp;
+      <a href="{reject_link}"
+         style="display:inline-block; padding:12px 28px; background:#dc2626; color:#ffffff;
+                text-decoration:none; border-radius:6px; font-weight:bold;">
+        ❌ Reject
+      </a>
+    </p>
+    <p style="font-size: 12px; color: #888; margin-top: 24px;">
+      If the buttons don't work, copy these links into your browser:<br>
+      Approve: {approve_link}<br>
+      Reject: {reject_link}
+    </p>
+  </body>
+</html>
+"""
 
     try:
         _send_via_gmail(
             to_email=admin_email,
             subject="CSR Dashboard: New User Approval Required",
             body=body,
+            html_body=html_body,
             reply_to=email,
         )
     except Exception as e:
@@ -99,9 +132,12 @@ def handle_admin_approval():
         token = st.query_params["approve"]
         conn = init_connection()
         cur = conn.cursor()
-        
-        # Approve the user matching the token
-        cur.execute("UPDATE users SET is_approved = TRUE, approval_token = NULL WHERE approval_token = %s RETURNING username, email;", (token,))
+
+        cur.execute(
+            "UPDATE users SET is_approved = TRUE, approval_token = NULL "
+            "WHERE approval_token = %s RETURNING username, email;",
+            (token,),
+        )
         updated_user = cur.fetchone()
         conn.commit()
         cur.close()
@@ -112,10 +148,33 @@ def handle_admin_approval():
             st.success(f"✅ User '{approved_username}' has been approved! A confirmation email has been sent to them.")
         else:
             st.error("❌ Invalid or expired approval link.")
-        
-        # Remove the token from the URL to clean up the page
+
         st.query_params.clear()
-        
+        if st.button("Go to Login"):
+            st.rerun()
+        st.stop()
+
+    if "reject" in st.query_params:
+        token = st.query_params["reject"]
+        conn = init_connection()
+        cur = conn.cursor()
+
+        cur.execute(
+            "DELETE FROM users WHERE approval_token = %s AND is_approved = FALSE "
+            "RETURNING username, email;",
+            (token,),
+        )
+        rejected_user = cur.fetchone()
+        conn.commit()
+        cur.close()
+
+        if rejected_user:
+            rejected_username, _ = rejected_user
+            st.warning(f"🚫 User '{rejected_username}' has been rejected and removed.")
+        else:
+            st.error("❌ Invalid or expired rejection link (user may have already been approved or rejected).")
+
+        st.query_params.clear()
         if st.button("Go to Login"):
             st.rerun()
         st.stop()
